@@ -45,23 +45,18 @@ elif option == "Crop Recommendation":
     ph = st.number_input("Soil pH", min_value=0.0, max_value=14.0)
     rainfall = st.number_input("Rainfall (mm)", min_value=0.0)
 
-if st.button("Recommed Crop"):
-    input_data = pd.DataFrame([[
-        nitrogen,
-        phosphorus,
-        potassium,
-        temperature,
-        humidity,
-        ph,
-        rainfall
-    ]], columns=[
-        "N", "P", "K", "temperature",
-        "humidity", "ph", "rainfall"
-    ])
+    if st.button("Recommend Crop"):
+        input_data = pd.DataFrame([[
+            nitrogen, phosphorus, potassium,
+            temperature, humidity, ph, rainfall
+        ]], columns=[
+            "N", "P", "K", "temperature",
+            "humidity", "ph", "rainfall"
+        ])
 
-    prediction = model.predict(input_data)
+        prediction = model.predict(input_data)
+        st.success("Recommended Crop: " + str(prediction[0]))
 
-    st.success("Recommended Crop: " + str(prediction[0]))
 
 elif option == "Plant Disease Detection":
     st.header("🌿 Plant Disease Detection")
