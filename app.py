@@ -27,6 +27,21 @@ except Exception as exc:
     crop_model = None
     model_error = str(exc)
 
+DISEASE_MODEL_PATH = Path(__file__).parent / "models" / "plant_disease_model.keras"
+DISEASE_LABELS_PATH = Path(__file__).parent / "models" / "disease_labels.pkl"
+
+@st.cache_resource
+def load_disease_model():
+    import pickle
+    import tensorflow as tf
+
+    model = tf.keras.models.load_model(DISEASE_MODEL_PATH)
+
+    with open(DISEASE_LABELS_PATH, "rb") as file:
+        label_encoder = pickle.load(file)
+
+    return model, label_encoder
+
 PAGES = [
     "Home", "Crop Recommendation", "Plant Disease Detection",
     "Irrigation Management", "Fertilizer Recommendation",
@@ -317,6 +332,13 @@ elif page == "Crop Recommendation":
       <p><i>“Smart Choice... for a Greener Tomorrow”</i></p>
     </div>
     """, unsafe_allow_html=True)
+
+    # Keep the most recent prediction across Streamlit reruns.
+    if "crop_prediction_result" not in st.session_state:
+        st.session_state.crop_prediction_result = None
+    if "crop_prediction_error" not in st.session_state:
+        st.session_state.crop_prediction_error = None
+
     if crop_model is None:
         st.error("crop_model.pkl was not found or could not be loaded. Keep it in the same folder as this app.py.")
         if model_error:
@@ -326,21 +348,39 @@ elif page == "Crop Recommendation":
         with form_col:
             st.markdown(
                 '<div class="crop-form-heading">🧪 Soil & Weather Details</div>'
-                '<div class="crop-form-note">Enter the values from your soil test and local field conditions.</div>',
+                '<div class="crop-form-note">Change the values whenever you want and press Recommend Crop again. '
+                'Each submission runs a fresh prediction.</div>',
                 unsafe_allow_html=True,
             )
-            with st.form("crop_form"):
+            with st.form("crop_form", clear_on_submit=False):
                 c1, c2 = st.columns(2, gap="medium")
                 with c1:
-                    nitrogen = st.number_input("🟤 Nitrogen (N) · mg/kg", min_value=0.0, value=50.0, help="Nitrogen content in the soil.")
-                    phosphorus = st.number_input("🌱 Phosphorus (P) · mg/kg", min_value=0.0, value=50.0, help="Phosphorus content in the soil.")
-                    potassium = st.number_input("🪴 Potassium (K) · mg/kg", min_value=0.0, value=50.0, help="Potassium content in the soil.")
-                    ph = st.number_input("💧 Soil pH", min_value=0.0, max_value=14.0, value=6.5, help="Soil acidity or alkalinity.")
+                    nitrogen = st.number_input("🟤 Nitrogen (N) · mg/kg", min_value=0.0, value=50.0, help="Nitrogen content in the soil.", key="crop_n")
+                    phosphorus = st.number_input("🌱 Phosphorus (P) · mg/kg", min_value=0.0, value=50.0, help="Phosphorus content in the soil.", key="crop_p")
+                    potassium = st.number_input("🪴 Potassium (K) · mg/kg", min_value=0.0, value=50.0, help="Potassium content in the soil.", key="crop_k")
+                    ph = st.number_input("💧 Soil pH", min_value=0.0, max_value=14.0, value=6.5, help="Soil acidity or alkalinity.", key="crop_ph")
                 with c2:
-                    rainfall = st.number_input("🌧️ Rainfall · mm", min_value=0.0, value=100.0, help="Expected rainfall in millimetres.")
-                    temperature = st.number_input("🌡️ Temperature · °C", value=25.0, help="Average temperature in Celsius.")
-                    humidity = st.number_input("💦 Humidity · %", min_value=0.0, max_value=100.0, value=70.0, help="Relative humidity percentage.")
+                    rainfall = st.number_input("🌧️ Rainfall · mm", min_value=0.0, value=100.0, help="Expected rainfall in millimetres.", key="crop_rainfall")
+                    temperature = st.number_input("🌡️ Temperature · °C", value=25.0, help="Average temperature in Celsius.", key="crop_temperature")
+                    humidity = st.number_input("💦 Humidity · %", min_value=0.0, max_value=100.0, value=70.0, help="Relative humidity percentage.", key="crop_humidity")
                 submitted = st.form_submit_button("🌱  RECOMMEND CROP  →", use_container_width=True)
+
+            if submitted:
+                input_data = pd.DataFrame([[
+                    nitrogen, phosphorus, potassium, temperature, humidity, ph, rainfall
+                ]], columns=["N", "P", "K", "temperature", "humidity", "ph", "rainfall"])
+                try:
+                    prediction = crop_model.predict(input_data)
+                    st.session_state.crop_prediction_result = str(prediction[0]).replace("_", " ").title()
+                    st.session_state.crop_prediction_error = None
+                    st.session_state.crop_prediction_inputs = {
+                        "N": nitrogen, "P": phosphorus, "K": potassium,
+                        "Temperature": temperature, "Humidity": humidity,
+                        "pH": ph, "Rainfall": rainfall,
+                    }
+                except Exception as exc:
+                    st.session_state.crop_prediction_result = None
+                    st.session_state.crop_prediction_error = str(exc)
 
         with result_col:
             st.markdown('<div class="crop-visual">', unsafe_allow_html=True)
@@ -353,24 +393,21 @@ elif page == "Crop Recommendation":
                 '<div class="result-box">🌿 &nbsp; Recommended Crop</div>',
                 unsafe_allow_html=True,
             )
-            if submitted:
-                input_data = pd.DataFrame([[
-                    nitrogen, phosphorus, potassium, temperature, humidity, ph, rainfall
-                ]], columns=["N", "P", "K", "temperature", "humidity", "ph", "rainfall"])
-                try:
-                    prediction = crop_model.predict(input_data)
-                    crop_name = html.escape(str(prediction[0]).replace("_", " ").title())
-                    st.markdown(
-                        f'<div class="crop-result-name">🌱 &nbsp; {crop_name}</div>'
-                        '<div class="crop-result-hint">Recommended from your soil and weather inputs</div>',
-                        unsafe_allow_html=True,
-                    )
-                except Exception as exc:
-                    st.error(f"Prediction failed: {exc}")
+            if st.session_state.crop_prediction_error:
+                st.error("Prediction failed: " + st.session_state.crop_prediction_error)
+            elif st.session_state.crop_prediction_result:
+                crop_name = html.escape(st.session_state.crop_prediction_result)
+                st.markdown(
+                    f'<div class="crop-result-name">🌱 &nbsp; {crop_name}</div>'
+                    '<div class="crop-result-hint">Latest recommendation based on your latest submitted values.</div>',
+                    unsafe_allow_html=True,
+                )
+                with st.expander("See values used for this recommendation"):
+                    st.json(st.session_state.get("crop_prediction_inputs", {}))
             else:
                 st.markdown(
                     '<div class="crop-result-name">Your crop will appear here</div>'
-                    '<div class="crop-result-hint">Fill in the details and tap Recommend Crop.</div>',
+                    '<div class="crop-result-hint">Enter your values and press Recommend Crop.</div>',
                     unsafe_allow_html=True,
                 )
             st.markdown('</div>', unsafe_allow_html=True)
@@ -384,9 +421,36 @@ elif page == "Plant Disease Detection":
         uploaded_file = st.file_uploader("Choose a leaf image", type=["jpg", "jpeg", "png"])
         if uploaded_file:
             st.image(uploaded_file, caption="Uploaded leaf image", use_container_width=True)
+            if st.button("Analyse Leaf"):
+                try:
+                    import numpy as np
+                    from PIL import Image
+                    from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
+
+                    uploaded_file.seek(0)
+                    image = Image.open(uploaded_file).convert("RGB")
+                    image = image.resize((160, 160))
+
+                    image_array = np.array(image, dtype=np.float32)
+                    image_array = preprocess_input(image_array)
+                    image_array = np.expand_dims(image_array, axis=0)
+
+                    disease_model, label_encoder = load_disease_model()
+                    prediction = disease_model.predict(image_array, verbose=0)[0]
+
+                    idx = int(np.argmax(prediction))
+                    disease_name = label_encoder.inverse_transform([idx])[0]
+                    confidence = float(prediction[idx]) * 100
+
+                    st.success(f"Detected Disease: {disease_name}")
+                    st.metric("Confidence", f"{confidence:.2f}%")
+
+                except Exception as exc:
+                    st.error(f"Prediction Error: {exc}")
+
     with right:
         st.markdown('<div class="info-panel"><h3>🌿 Leaf Health Analysis</h3><p>Upload a clear image showing one leaf. A trained disease-classification model is required to produce a reliable diagnosis.</p></div>', unsafe_allow_html=True)
-        st.warning("Disease prediction is not connected yet: this project file does not include a trained plant-disease model.")
+        
 
 # IRRIGATION
 elif page == "Irrigation Management":
